@@ -222,5 +222,4 @@ async def test_start():
 
 tstu.setup_logging()
 
-asyncio.ensure_future(test_start())
-asyncio.get_event_loop().run_forever()
+tstu.run_forever(test_start())

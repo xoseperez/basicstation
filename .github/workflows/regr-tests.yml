@@ -1,32 +1,149 @@
 name: regr-tests
-on: [push]
-jobs:
-  run-regr-tests:
-    runs-on: ubuntu-18.04
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v2
-      - name: Setup environment
-        run: |
-          sudo apt-get install -y python3.7 python3-pip virtualenv psmisc git build-essential lcov curl netcat-openbsd
-          virtualenv --python python3.7 pyenv
-          . pyenv/bin/activate
-          pip3 install setuptools aiohttp websockets
-      - name: Execute Tests
-        run: |
-          # relax some regr test success conditions - related to timing
-          . pyenv/bin/activate
-          export PPSTHRES=100
-          export TX_AIM_GAP='"40ms"'
-          make -C regr-tests ci s2core.info
-      - name: Archive logs
-        uses: actions/upload-artifact@v2
-        with:
-          name: Test logs
-          path: regr-tests/t.log/*.log
-      - name: Archive Coverage report
-        uses: actions/upload-artifact@v2
-        with:
-          name: Coverage report
-          path: regr-tests/s2core-html/**
 
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The test matrix, defined once. The regr jobs run one cell each, and the
+  # coverage job checks that every cell delivered its coverage. A new axis is
+  # one more key here; nothing else needs editing.
+  matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: echo 'matrix={"variant":["testsim","testms"]}' >> "$GITHUB_OUTPUT"
+
+  # Fails a year before any test certificate expires, naming each one, so the
+  # TLS and CUPS tests never start failing on an expired PKI.
+  pki:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: regr-tests/pki-data/check-expiry.sh 365
+
+  regr:
+    needs: [matrix, pki]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
+    env:
+      # Timing slack for shared CI runners
+      PPSTHRES: 100
+      TX_AIM_GAP: '"40ms"'
+    steps:
+      - uses: actions/checkout@v7
+      # Artifact names carry every non-empty matrix value, so cells never clash.
+      - id: cell
+        env:
+          MATRIX: ${{ toJSON(matrix) }}
+        run: echo "cell=$(jq -r '[.[] | tostring | select(. != "")] | join("-")' <<< "$MATRIX")" >> "$GITHUB_OUTPUT"
+      - name: Install packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends build-essential lcov psmisc curl netcat-openbsd python3-venv
+      - name: Python packages
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -r pysys/requirements.txt
+          python3 --version
+      - name: Run the regression tests
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          regr-tests/run-regression-tests --nohw --verbose --ghactions --variant=${{ matrix.variant }}
+      # overwrite: a re-run of a failed cell replaces its first attempt's artifacts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-${{ steps.cell.outputs.cell }}
+          path: regr-tests/t.log/
+          overwrite: true
+      # Each test writes testsim*.info or testms*.info in its own folder, so
+      # the folder structure is kept to stop names from colliding.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-${{ steps.cell.outputs.cell }}
+          path: regr-tests/**/test*.info
+          if-no-files-found: ignore
+          overwrite: true
+
+  # One coverage report over every cell. It runs even when a cell failed, to
+  # publish what there is, and fails itself when coverage is missing.
+  coverage:
+    needs: [matrix, regr]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # genhtml reads the sources at the paths the cells recorded
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends lcov
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: coverage
+      - name: Merge
+        env:
+          MATRIX: ${{ needs.matrix.outputs.matrix }}
+        run: |
+          # The matrix has no include/exclude, so its cells are the product of its axes
+          expected=$(jq '[.[] | length] | reduce .[] as $n (1; . * $n)' <<< "$MATRIX")
+          got=$(find coverage -mindepth 1 -maxdepth 1 -type d -name 'coverage-*' 2>/dev/null | wc -l)
+          if [ "$got" -ne "$expected" ]; then
+            echo "::error::coverage from $got of $expected cells"
+            exit 1
+          fi
+          mapfile -t infos < <(find coverage -name 'test*.info' | sort)
+          args=()
+          for f in "${infos[@]}"; do args+=(-a "$f"); done
+          lcov "${args[@]}" -o s2core.info
+          lcov --summary s2core.info | tee summary.txt
+          if ! grep -Eq 'lines\.+: [0-9.]+% \([1-9][0-9]* of' summary.txt; then
+            echo "::error::the merged coverage report has no lines"
+            exit 1
+          fi
+          genhtml -q -o s2core-html s2core.info
+      # Not named coverage-*, which the download above would take for a cell
+      - uses: actions/upload-artifact@v7
+        with:
+          name: s2core-coverage
+          path: |
+            s2core.info
+            s2core-html/
+          overwrite: true
+
+  # The CUPS server project against this commit's station: URIs and both
+  # credential sets, token authentication and a verified signed update, and a
+  # corrupted signature refused.
+  cups-interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The whole history, so the test's local clone can check out this commit
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          repository: xoseperez/cups-server
+          ref: 357ea6d0ea5ff201853dbcfc13a326efdee556a0
+          path: cups-server
+      - name: Toolchain from the CUPS server's rust-toolchain.toml
+        working-directory: cups-server
+        run: rustup toolchain install
+      - name: Station interop test
+        working-directory: cups-server
+        env:
+          BASICSTATION_REPO: ${{ github.workspace }}
+          BASICSTATION_COMMIT: ${{ github.sha }}
+        run: tests/station/run.sh

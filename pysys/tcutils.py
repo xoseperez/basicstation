@@ -30,13 +30,14 @@ import re
 import base64
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 import struct
 import json
 import asyncio
 import aiohttp
 from aiohttp import web
 import websockets
+from websockets.asyncio.server import serve
 import ssl
 from zlib import crc32
 import logging
@@ -184,8 +185,8 @@ router_config_KR920 = {
                    (922500000, 0, 5)]
 }
 
-GPS_EPOCH=datetime(1980,1,6)
-UPC_EPOCH=datetime(1970,1,1)
+GPS_EPOCH=datetime(1980,1,6, tzinfo=timezone.utc)
+UPC_EPOCH=datetime(1970,1,1, tzinfo=timezone.utc)
 UTC_GPS_LEAPS=18
 
 class ServerABC:
@@ -199,7 +200,10 @@ class ServerABC:
     def make_tlsctx(self, tlsidentity:Optional[str]):
         if tlsidentity is None:
             return {}
-        tlsctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_2)
+        # Any version from TLS 1.2 up, so a station built against an mbedTLS
+        # with TLS 1.3 negotiates it, and one without still gets TLS 1.2.
+        tlsctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tlsctx.minimum_version = ssl.TLSVersion.TLSv1_2
         tlsctx.load_verify_locations(tlsidentity+'.trust')
         crtfile = tlsidentity+'.crt'
         keyfile = tlsidentity+'.key'
@@ -209,9 +213,9 @@ class ServerABC:
         return { 'ssl':tlsctx }
 
     async def start_server(self):
-        self.server = await websockets.serve(self.handle_ws, host='0.0.0.0', port=self.port, **self.tlsctx)
+        self.server = await serve(self.handle_ws, host='0.0.0.0', port=self.port, **self.tlsctx)
 
-    async def handle_ws(self, ws, path):
+    async def handle_ws(self, ws):
         pass
 
 
@@ -226,7 +230,8 @@ class Infos(ServerABC):
         logger.debug("  Starting INFOS (%s/%s) on Port %d (muxsuri=%s)" %(self.homedir, self.tlsidentity or "", self.port, self.muxsuri))
         await super().start_server()
 
-    async def handle_ws(self, ws, path):
+    async def handle_ws(self, ws):
+        path = ws.request.path
         logger.debug('. INFOS connect: %s from %r' % (path, ws.remote_address))
         try:
             while True:
@@ -241,9 +246,9 @@ class Infos(ServerABC):
                 resp = self.router_info_response(resp)
                 await ws.send(json.dumps(resp))
                 logger.debug('< INFOS: %r' % resp)
-        except websockets.exceptions.ConnectionClosed as exc:
-            if exc.code != 1000:
-                logger.error('x INFOS close: code=%d reason=%r', exc.code, exc.reason)
+        except websockets.exceptions.ConnectionClosed:
+            if ws.close_code != 1000:
+                logger.error('x INFOS close: code=%s reason=%r', ws.close_code, ws.close_reason)
         except Exception as exc:
             logger.error('x INFOS exception: %s', exc, exc_info=True)
             try:
@@ -266,10 +271,14 @@ class Muxs(ServerABC):
         logger.debug("  Starting MUXS (%s/%s) on Port %d" %(self.homedir, self.tlsidentity or "", self.port))
         await super().start_server()
 
-    async def handle_ws(self, ws, path):
+    async def handle_ws(self, ws):
+        path = ws.request.path
         logger.debug('. MUXS connect: %s' % (path,))
         if path != '/router':
-            await ws.close(1020)
+            # 1008 is policy violation. websockets refuses to send codes in the
+            # reserved range, such as the 1020 used before.
+            await ws.close(1008, 'bad path')
+            return
         self.ws = ws
         rconf = self.get_router_config()
         await ws.send(json.dumps(rconf))
@@ -301,13 +310,13 @@ class Muxs(ServerABC):
                 logger.debug('  MUXS: ignored msgtype: %s\n%r' % (msgtype, msg))
         except (asyncio.CancelledError, SystemExit):
             raise
-        except websockets.exceptions.ConnectionClosed as exc:
-            if exc.code != 1000:
-                logger.error('x MUXS close: code=%d reason=%r', exc.code, exc.reason)
+        except websockets.exceptions.ConnectionClosed:
+            if ws.close_code != 1000:
+                logger.error('x MUXS close: code=%s reason=%r', ws.close_code, ws.close_reason)
         except Exception as exc:
             logger.error('x MUXS exception: %s', exc, exc_info=True)
             try:
-                ws.close()
+                await ws.close()
             except: pass
 
     async def handle_version(self, ws, msg):
@@ -318,7 +327,7 @@ class Muxs(ServerABC):
         await asyncio.sleep(0.05)
         reply = {
             'msgtype': 'timesync',
-            'gpstime': int(((datetime.utcnow() - GPS_EPOCH).total_seconds() + UTC_GPS_LEAPS)*1e6),
+            'gpstime': int(((datetime.now(timezone.utc) - GPS_EPOCH).total_seconds() + UTC_GPS_LEAPS)*1e6),
             'txtime' : msg['txtime'],
             'MuxTime': time.time(),
         }
@@ -339,8 +348,10 @@ class Cups(ServerABC):
 
     async def start_server(self):
         logger.debug("  Starting CUPS (%s/%s) on Port %d" %(self.homedir, self.tlsidentity or "", self.port))
-        handler = self.app.make_handler()
-        self.server = await self.app.loop.create_server(handler, host='0.0.0.0', port=self.port, **self.tlsctx)
+        self.runner = web.AppRunner(self.app)
+        await self.runner.setup()
+        self.server = web.TCPSite(self.runner, host='0.0.0.0', port=self.port, ssl_context=self.tlsctx.get('ssl'))
+        await self.server.start()
 
 
     LEND=b'\\s*\r?\n'
@@ -424,7 +435,7 @@ class Cups(ServerABC):
                     logger.debug('  CUPS: Found signature %s' % sigf)
                     d['fwSig'].append((crc,fwSig))
                 except Exception as ex:
-                    logger.error("x CUPS: Failed reading signin key %s: %s", sigkey, esc, exc_info=True)
+                    logger.error("x CUPS: Failed reading signin key %s: %s", sigkey, ex, exc_info=True)
         except:
             d['fwSig'] = [(b'', b'\x00'*4)]
         d['cupsCred'] = self.readCupsCred(id, d.get('cupsId') or self.homedir, d.get("credfmt", "DER"))

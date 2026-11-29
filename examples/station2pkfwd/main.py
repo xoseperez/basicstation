@@ -34,7 +34,7 @@ import logging
 import json
 import argparse
 from urllib.parse import urlparse
-from websockets.server import WebSocketServerProtocol as WSSP
+from websockets.asyncio.server import serve, ServerConnection as WSSP
 
 import router_config
 from router import Router
@@ -65,16 +65,17 @@ class Infos():
         self.host = host
         self.port = port
         self.muxs_uri = muxs_uri
-        self.ws_server = None    # type: Optional[websockets.server.WebSocketServer]
+        self.ws_server = None    # type: Optional[websockets.asyncio.server.Server]
 
     async def start(self):
-        #self.ws_server = await websockets.serve(self.accept, host=self.host, port=self.port)
-        self.ws_server = await websockets.serve(self.accept, port=self.port)
+        #self.ws_server = await serve(self.accept, host=self.host, port=self.port)
+        self.ws_server = await serve(self.accept, port=self.port)
 
     def __str__(self):
         return 'Infos'
 
-    async def accept(self, websocket:WSSP, path:str) -> None:
+    async def accept(self, websocket:WSSP) -> None:
+        path = websocket.request.path
         logger.info('%s: accept: path %s' % (self, path))
         router = None  # type:Optional[str]
         errmsg = None  # type:Optional[str]
@@ -116,16 +117,17 @@ class Muxs():
     def __init__(self, host:str, port:int) -> None:
         self.host = host
         self.port = port
-        self.ws_server = None    # type: Optional[websockets.server.WebSocketServer]
+        self.ws_server = None    # type: Optional[websockets.asyncio.server.Server]
 
     async def start(self):
-        #self.ws_server = await websockets.serve(self.accept, host=self.host, port=self.port)
-        self.ws_server = await websockets.serve(self.accept, port=self.port)
+        #self.ws_server = await serve(self.accept, host=self.host, port=self.port)
+        self.ws_server = await serve(self.accept, port=self.port)
 
     def __str__(self):
         return 'Muxs'
 
-    async def accept(self, websocket:WSSP, path:str) -> None:
+    async def accept(self, websocket:WSSP) -> None:
+        path = websocket.request.path
         logger.info('%s: accept: %s' % (self, path))
         try:
             s = path[1:]
@@ -240,10 +242,11 @@ if __name__ == '__main__':  # pragma:nocover
     except Exception as exc:
         handle_exc(exc, 1)
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     try:
         loop.run_until_complete(main(args))
-        asyncio.get_event_loop().run_forever()
+        loop.run_forever()
     except Exception as ex:
         handle_exc(ex, 2)
     finally:

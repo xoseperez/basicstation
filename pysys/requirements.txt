@@ -1,0 +1,23 @@
+# Python packages for the regression tests (regr-tests/), the developer
+# Dockerfile, CI and the examples. Every package is pinned, including the ones
+# aiohttp pulls in, so a new release upstream can't change a test run.
+# All of them ship wheels for Python 3.12 (Ubuntu 24.04) and 3.14.
+#
+#   python3 -m venv .venv && . .venv/bin/activate
+#   pip install -r pysys/requirements.txt
+
+# Direct dependencies
+websockets==15.0.1
+aiohttp==3.14.5
+PyYAML==6.0.4
+
+# Pulled in by aiohttp
+aiohappyeyeballs==2.7.1
+aiosignal==1.4.0
+attrs==26.1.0
+frozenlist==1.8.0
+idna==3.20
+multidict==7.2.1
+propcache==0.5.4
+yarl==1.25.1
+typing_extensions==4.16.0; python_version < "3.13"

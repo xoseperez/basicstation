@@ -1,32 +1,31 @@
-FROM ubuntu:18.04
+FROM ubuntu:24.04
 
-ENV container=docker TERM=xterm LC_ALL=en_US LANGUAGE=en_US LANG=en_US.UTF-8
+ENV container=docker TERM=xterm LANG=C.UTF-8 LC_ALL=C.UTF-8
 ENV DEBIAN_FRONTEND=noninteractive
 
-# locale
+# Build tools, and what the regression tests call: killall (psmisc), ps
+# (procps), nc, curl, lcov/genhtml for coverage, openssl for the test PKI.
+# ca-certificates lets the build clone mbedTLS and the HAL over HTTPS.
 RUN apt-get update -q > /dev/null && \
-        apt-get install --no-install-recommends -yq apt-utils locales language-pack-en dialog \
+        apt-get install --no-install-recommends -yq \
+        sudo git ca-certificates build-essential lcov curl netcat-openbsd psmisc procps openssl \
+        python3 python3-venv \
         > /dev/null && \
-        locale-gen $LANGUAGE $LANG
+        apt-get clean -q && rm -rf /var/lib/apt/lists/*
 
-# sudo commmand
-RUN apt-get -yq install sudo > /dev/null
-
-# non-privileged user
-RUN echo "nonprivuser ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
-RUN useradd --no-log-init --home-dir /home/nonprivuser --create-home --shell /bin/bash -u 1000 \
-        nonprivuser && adduser nonprivuser sudo
+# Non-privileged user with UID 1000, so a checkout mounted from the host stays
+# writable. The 24.04 image already has a user "ubuntu" with that UID.
+RUN userdel -r ubuntu && \
+        useradd --no-log-init --home-dir /home/nonprivuser --create-home --shell /bin/bash -u 1000 \
+        -G sudo nonprivuser && \
+        echo "nonprivuser ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
 USER nonprivuser
 WORKDIR /home/nonprivuser
 
-# system packages
-RUN sudo apt-get install --no-install-recommends -yq \
-        git psmisc build-essential lcov curl netcat-openbsd \
-        python3 python3-pip python3-setuptools python3-wheel \
-        > /dev/null && \
-        sudo apt-get clean -q && \
-        sudo ln -s /usr/bin/python3 /usr/bin/python
-
-RUN pip3 install aiohttp websockets
-
-
+# The tests' Python packages, pinned, in a virtual environment: Ubuntu 24.04
+# refuses system-wide pip installs (PEP 668). The venv comes first on PATH, so
+# the tests' "python" is its interpreter.
+COPY --chown=nonprivuser pysys/requirements.txt /home/nonprivuser/requirements.txt
+RUN python3 -m venv /home/nonprivuser/venv && \
+        /home/nonprivuser/venv/bin/pip install --no-cache-dir -q -r /home/nonprivuser/requirements.txt
+ENV PATH=/home/nonprivuser/venv/bin:$PATH

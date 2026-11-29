@@ -1,2 +1,2 @@
-aiohttp==3.8.1
-websockets==10.1
+# The examples use the same pinned packages as the regression tests.
+-r ../../pysys/requirements.txt

@@ -266,6 +266,11 @@ class LgwSimServer:
             p += await reader.read(Lgw2.SIZE_PKT_TX - Lgw1.SIZE_PKT_TX)
             pkt = Lgw2.unpack_pkt_tx(p)
         timeOffset = (pkt['freq_hz']<<32) + pkt['count_us']
+        # Station sends a signed 64-bit offset split into two unsigned 32-bit
+        # fields. It is negative when station starts within a few minutes of
+        # the host booting, as on a fresh CI VM, so undo the two's complement.
+        if timeOffset >= 1<<63:
+            timeOffset -= 1<<64
         unitIdx = pkt['f_dev']
         lgwsim = self.make_lgwsim(unitIdx, hal, timeOffset, reader, writer)
         logger.debug('  LgwSimServer: SPI device #%d connected (timeOffset=0x%X xticksNow=0x%X)' % (unitIdx, timeOffset, lgwsim.xticks()))

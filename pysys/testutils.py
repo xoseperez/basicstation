@@ -25,6 +25,7 @@
 # ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 import os
+import asyncio
 import logging
 
 def setup_logging():
@@ -38,3 +39,16 @@ def setup_logging():
         for a in loglevel.split(','):
             lgr, lvl = (':'+a if ':' not in a else a).split(':',1)
             logging.getLogger(lgr).setLevel(lvl)
+
+
+def run_forever(coro):
+    """Run a test's start coroutine, then keep its event loop running.
+
+    Tests end by calling os._exit() from inside the loop, so the loop never
+    returns. Module-level asyncio.get_event_loop() no longer creates a loop
+    (deprecated in Python 3.12, an error in 3.14), so make one explicitly.
+    """
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.create_task(coro)
+    loop.run_forever()

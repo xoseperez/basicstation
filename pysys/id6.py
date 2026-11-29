@@ -38,7 +38,7 @@ class Eui(object):
     There are methods to convert to binary string or 64bit integer.
     """
 
-    NUM_REGEX = re.compile("^(\-?\d+|0[xX][0-9A-Fa-f]+)$")
+    NUM_REGEX = re.compile(r"^(\-?\d+|0[xX][0-9A-Fa-f]+)$")
     """Standard decimal or hexadecimal number"""
     REGEX = re.compile("^([0-9a-fA-F]){2}(-([0-9a-fA-F]){2}){7}$")
     """Regular expression matching a well formed EUI"""
@@ -132,7 +132,7 @@ class Id6(object):
     The text encoding is analoguous to IPv6 text representation but covering 64 bits instead of 128 bits.
     """
 
-    NUM_REGEX = re.compile("^(\-?\d+|0[xX][0-9A-Fa-f]+)$")
+    NUM_REGEX = re.compile(r"^(\-?\d+|0[xX][0-9A-Fa-f]+)$")
     """Standard decimal or hexadecimal number"""
     EUI_REGEX = re.compile("^([0-9a-fA-F]){2}(-([0-9a-fA-F]){2}){7}$")
     """Regular expression matching a well formed EUI"""

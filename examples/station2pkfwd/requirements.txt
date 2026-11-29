@@ -1,2 +1,2 @@
-websockets==10.1
-PyYAML==6.0
+# The examples use the same pinned packages as the regression tests.
+-r ../../pysys/requirements.txt

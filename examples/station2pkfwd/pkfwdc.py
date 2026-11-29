@@ -143,7 +143,7 @@ class PkFwdC():
 
 
     def push_rxpk(self, rxtime:float, tmst:int, chan:int, rfch:int, Freq:int, datr:str, rssi:float, snr:float, pdu_ba:bytes) -> None:
-        time = datetime.datetime.utcfromtimestamp(rxtime).isoformat() + 'Z'
+        time = datetime.datetime.fromtimestamp(rxtime, datetime.timezone.utc).replace(tzinfo=None).isoformat() + 'Z'
         pdu_b64 = base64.b64encode(pdu_ba).decode('ascii')
         assert Freq > 100000000
         freq = Freq/1000000.0
@@ -214,7 +214,7 @@ class PkFwdC():
                 await asyncio.sleep(0.3)
                 stat = self.get_stat()
                 pkt = { 'stat': stat }
-                pkt['stat']['time'] = datetime.datetime.utcnow().isoformat() + 'Z'
+                pkt['stat']['time'] = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + 'Z'
                 if self.push_data_counter == 0:
                     pkt['stat']['ackr'] = 0.0
                 else:

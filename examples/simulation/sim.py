@@ -174,5 +174,7 @@ def sigHandler(signum, frame):
 
 signal.signal(signal.SIGINT, sigHandler)
 
-task = asyncio.ensure_future(func())
-asyncio.get_event_loop().run_forever()
+loop = asyncio.new_event_loop()
+asyncio.set_event_loop(loop)
+task = loop.create_task(func())
+loop.run_forever()

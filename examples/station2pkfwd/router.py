@@ -33,7 +33,7 @@ import struct
 import base64
 import datetime
 import copy
-from websockets.server import WebSocketServerProtocol as WSSP
+from websockets.asyncio.server import ServerConnection as WSSP
 
 import router_config
 import pkfwdc
@@ -115,7 +115,7 @@ class Router:
                 if msgtype == 'version':
                     logger.info('%s: on_ws: version: %s' % (self, s))
                     msg = self.config.get_station_config_message()
-                    msg['MuxTime'] = datetime.datetime.utcnow().timestamp()
+                    msg['MuxTime'] = datetime.datetime.now(datetime.timezone.utc).timestamp()
                     msg['msgtype'] = 'router_config'
                     await websocket.send(json.dumps(msg))
 
@@ -210,7 +210,7 @@ class Router:
             'pdu':      base64.b64decode(txpk['data'].encode('ascii')).hex(),
             'dnmode':   'updn',
             'diid':     token,
-            'MuxTime':  datetime.datetime.utcnow().timestamp()
+            'MuxTime':  datetime.datetime.now(datetime.timezone.utc).timestamp()
         }
         dnmsg['DevEui'] = '58-A0-CB-00-0C-30-33-00'
 
