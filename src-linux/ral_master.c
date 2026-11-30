@@ -385,7 +385,7 @@ static void restart_slave (tmr_t* tmr) {
     slave->up = slave->dn = NULL;
 
     if( is_slave_alive(slave) ) {
-        LOG(MOD_RAL|INFO, "Slave pid=%d idx=%d: Trying kill (cnt=%d)", slaveIdx, pid, slave->killCnt);
+        LOG(MOD_RAL|INFO, "Slave pid=%d idx=%d: Trying kill (cnt=%d)", pid, slaveIdx, slave->killCnt);
         int err = kill(pid, slave->killCnt <= 2 ? SIGTERM : SIGKILL);
         if( err == -1 && errno != ESRCH )
             LOG(MOD_RAL|ERROR, "kill failed: %s", strerror(errno));
