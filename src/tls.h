@@ -30,13 +30,14 @@
 #define _tls_h_
 
 #include "mbedtls/ssl.h"
-#include "mbedtls/net.h"
+#include "mbedtls/net_sockets.h"
 
 typedef struct tlsconf tlsconf_t;
 typedef struct mbedtls_ssl_context* tlsctx_p;
 
 extern u1_t tls_dbgLevel;
 void log_mbedError (u1_t mod_level, int ret, const char* fmt, ...);
+void tls_ensurePsa (void);
 
 tlsconf_t* tls_makeConf      ();
 void       tls_freeConf      (tlsconf_t* conf);

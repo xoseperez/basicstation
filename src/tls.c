@@ -26,9 +26,10 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+// First, so the checks below see this mbedTLS build's configuration
+#include "mbedtls/version.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/ssl.h"
-#include "mbedtls/certs.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/error.h"
@@ -49,6 +50,28 @@ struct tlsconf {
 
 u1_t tls_dbgLevel;
 
+#if defined(MBEDTLS_USE_PSA_CRYPTO) || defined(MBEDTLS_SSL_PROTO_TLS1_3)
+#include "psa/crypto.h"
+
+// With TLS 1.3, or with crypto routed through PSA, mbedTLS calls the PSA
+// crypto API, which fails every call until psa_crypto_init has run. Run it
+// once, before the first operation that may need it.
+void tls_ensurePsa (void) {
+    static int done;
+    if( done )
+        return;
+    psa_status_t st = psa_crypto_init();
+    if( st != PSA_SUCCESS )
+        rt_fatal("PSA crypto initialisation failed: %d", (int)st);
+    LOG(MOD_AIO|DEBUG, "PSA crypto initialised");
+    done = 1;
+}
+#else
+// Without TLS 1.3 and PSA-routed crypto there is nothing to set up, and
+// station references no PSA symbol, so none gets linked in for it.
+void tls_ensurePsa (void) {}
+#endif
+
 #if defined(CFG_sysrandom)
 int tls_random (void * arg, unsigned char * buf, size_t len) {
     return sys_random(buf, (int)len);
@@ -62,6 +85,7 @@ typedef struct {
 static drbg_t* DBRG;
 
 static mbedtls_ctr_drbg_context* assertDBRG () {
+    tls_ensurePsa();
     if( DBRG != NULL )
         return &DBRG->ctr_drbg;
     DBRG = rt_malloc(drbg_t);
@@ -109,6 +133,8 @@ void log_mbedError (u1_t mod_level, int ret, const char* fmt, ...) {
 
 
 tlsconf_t* tls_makeConf (mbedtls_x509_crt* trust, mbedtls_x509_crt* mycert, mbedtls_pk_context* mykey) {
+    // Before any TLS setup, and also for builds whose RNG isn't the CTR-DRBG
+    tls_ensurePsa();
     tlsconf_t* conf = rt_malloc(tlsconf_t);
     mbedtls_ssl_config_init(&conf->sslconfig);
     conf->trust  = NULL;
@@ -208,7 +234,21 @@ errexit:
 }
 
 
+// Whether a key file holds a PEM header anywhere in its len bytes. A bounded
+// search: DER is binary, and a string search could stop early at a 0 byte or
+// run past the end.
+static int has_pem_marker (const u1_t* buf, int len) {
+    static const char marker[] = "-----BEGIN";
+    int mlen = sizeof(marker) - 1;
+    for( int i=0; i + mlen <= len; i++ ) {
+        if( buf[i] == '-' && memcmp(buf+i, marker, mlen) == 0 )
+            return 1;
+    }
+    return 0;
+}
+
 int tls_setMyCert (tlsconf_t* conf, const char* cert, int certlen, const char* key, int keylen, const char* pwd) {
+    tls_ensurePsa();
     mbedtls_pk_context* mykey;
     if( conf->mykey ) {
         mbedtls_pk_free(conf->mykey);
@@ -228,9 +268,26 @@ int tls_setMyCert (tlsconf_t* conf, const char* cert, int certlen, const char* k
             goto errexit;
         }
         keyb = (u1_t*)dbuf.buf;
-        keyl = dbuf.bufsize+1;
+        // mbedTLS reads a key as PEM only if the length counts a terminating
+        // 0, which readFile appends. A DER key must be passed at its exact
+        // length: mbedTLS 3.6 refuses RSA keys, and EC keys in PKCS#8 form,
+        // with a byte after them. A file is PEM if it holds a PEM header
+        // anywhere, so leading whitespace or a byte order mark doesn't make
+        // it look DER.
+        keyl = has_pem_marker(keyb, dbuf.bufsize) ? dbuf.bufsize+1 : dbuf.bufsize;
     }
-    if( (ret = mbedtls_pk_parse_key(mykey, keyb, keyl, (const u1_t*)pwd, pwd?strlen(pwd):0)) != 0 ) {
+#if MBEDTLS_VERSION_NUMBER >= 0x03000000
+    // From mbedTLS 3.0 key parsing takes an RNG: deriving an EC public key
+    // that the key data doesn't carry needs one.
+#if defined(CFG_sysrandom)
+    ret = mbedtls_pk_parse_key(mykey, keyb, keyl, (const u1_t*)pwd, pwd?strlen(pwd):0, tls_random, NULL);
+#else
+    ret = mbedtls_pk_parse_key(mykey, keyb, keyl, (const u1_t*)pwd, pwd?strlen(pwd):0, mbedtls_ctr_drbg_random, assertDBRG());
+#endif
+#else
+    ret = mbedtls_pk_parse_key(mykey, keyb, keyl, (const u1_t*)pwd, pwd?strlen(pwd):0);
+#endif
+    if( ret != 0 ) {
         log_mbedError(ERROR, ret, "Parsing key");
         goto errexit;
     }

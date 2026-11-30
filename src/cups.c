@@ -33,10 +33,18 @@
 #include "cups.h"
 #include "tc.h"
 
+#include "mbedtls/version.h"
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/error.h"
 #include "mbedtls/sha512.h"
 #include "mbedtls/bignum.h"
+#include "tls.h"
+
+#if MBEDTLS_VERSION_NUMBER >= 0x03000000 && MBEDTLS_VERSION_NUMBER < 0x03060000
+// From 3.0 the members of an EC key are private, and 3.6 is the first release
+// that can set a public key through the public API.
+#error "The CUPS signature check needs mbedTLS 2.28 or 3.6 and later"
+#endif
 
 
 #define FAIL_CNT_THRES 6
@@ -67,11 +75,37 @@ static int cups_verifySig (cups_sig_t* sig) {
         if ( key.bufsize != 64 )
             continue;
 
-        mbedtls_ecp_keypair k;
-        mbedtls_ecp_keypair_init(&k);
         mbedtls_ecdsa_context ecdsa;
         mbedtls_ecdsa_init(&ecdsa);
         int ret;
+#if MBEDTLS_VERSION_NUMBER >= 0x03060000
+        // The key is the point's X and Y. mbedTLS 3 keeps the key's members
+        // private, so the point goes in through the public API instead.
+        // mbedtls_ecp_set_public_key doesn't check that the point is on the
+        // curve, and a key that isn't must not verify anything, so check it
+        // first, as the 2.x path below does.
+        mbedtls_ecp_group grp;
+        mbedtls_ecp_point Q;
+        mbedtls_ecp_group_init(&grp);
+        mbedtls_ecp_point_init(&Q);
+        u1_t point[65];
+        point[0] = 0x04;    // uncompressed: X, then Y
+        memcpy(point+1, key.buf, 64);
+        if ((ret = mbedtls_ecp_group_load        (&grp, MBEDTLS_ECP_DP_SECP256R1)        ) ||
+            (ret = mbedtls_ecp_point_read_binary (&grp, &Q, point, sizeof(point))       ) ||
+            (ret = mbedtls_ecp_check_pubkey      (&grp, &Q)                             ) ||
+            (ret = mbedtls_ecp_set_public_key    (MBEDTLS_ECP_DP_SECP256R1, &ecdsa, &Q) ) ||
+            (ret = mbedtls_ecdsa_read_signature  (&ecdsa, sig->hash, sizeof(sig->hash), sig->signature, sig->len ))
+         ) {
+            verified = 0;
+        } else {
+            verified = 1;
+        }
+        mbedtls_ecp_point_free(&Q);
+        mbedtls_ecp_group_free(&grp);
+#else
+        mbedtls_ecp_keypair k;
+        mbedtls_ecp_keypair_init(&k);
         if ((ret = mbedtls_ecp_group_load        (&k.grp, MBEDTLS_ECP_DP_SECP256R1) ) ||
             (ret = mbedtls_mpi_read_binary       (&k.Q.X, (u1_t*)key.buf, 32)       ) ||
             (ret = mbedtls_mpi_read_binary       (&k.Q.Y, (u1_t*)key.buf+32, 32)    ) ||
@@ -85,9 +119,18 @@ static int cups_verifySig (cups_sig_t* sig) {
             verified = 1;
         }
         mbedtls_ecp_keypair_free(&k);
+#endif
         mbedtls_ecdsa_free(&ecdsa);
 
-        LOG(MOD_CUP|INFO, "ECDSA key#%d -> %s", keyid, verified? "VERIFIED" : "NOT verified");
+        if( verified ) {
+            LOG(MOD_CUP|INFO, "ECDSA key#%d -> VERIFIED", keyid);
+        } else {
+            // mbedTLS's reason tells a key that isn't on the curve apart from
+            // a signature that doesn't match
+            char reason[100];
+            mbedtls_strerror(ret, reason, sizeof(reason));
+            LOG(MOD_CUP|INFO, "ECDSA key#%d -> NOT verified (%s)", keyid, reason);
+        }
     }
     sys_sigKey(-1); // Release memory
     if (!verified) {
@@ -371,6 +414,10 @@ static void cups_update_info (conn_t* _conn, int ev) {
             } else if( cstate == CUPS_FEED_SIGNATURE ) {
                 cups->uflags |= UPDATE_FLAG(SIGNATURE);
                 cups->sig->len = cups->segm_len - SIGCRC_LEN;
+                // The update's hash starts here, and its signature is checked
+                // once the update is in. Over plain HTTP no TLS setup has run
+                // before them, so set up PSA crypto here if mbedTLS uses it.
+                tls_ensurePsa();
                 mbedtls_sha512_init(&cups->sig->sha);
                 mbedtls_sha512_starts(&cups->sig->sha, 0);
             }
