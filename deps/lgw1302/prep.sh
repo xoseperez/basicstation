@@ -46,8 +46,25 @@ if [[ ! -d platform-${platform} ]]; then
     git clone -b ${lgwversion} git-repo platform-${platform}
 
     cd platform-${platform}
-    if [ -f ../${lgwversion}-${platform}.patch ]; then
+    # The makefile reruns this script only while platform-${platform} has no
+    # HAL headers, so a tree left half-patched here would be built as it is
+    # by the next make. Any failure removes it, and the next make starts over.
+    fail () {
+        echo "$1"
+        cd .. && rm -rf platform-${platform}
+        exit 1
+    }
+    series=../${lgwversion}-${platform}
+    if [[ -d ${series} ]]; then
+        # One patch per change, applied in name order.
+        patches=$(LC_ALL=C ls ${series}/*.patch 2>/dev/null) || true
+        [[ -n "${patches}" ]] || fail "No patches in ${series#../}"
+        for patch in ${patches}; do
+            echo "Applying ${patch##*/} ..."
+            git apply ${patch} || fail "${patch##*/} does not apply"
+        done
+    elif [ -f ../${lgwversion}-${platform}.patch ]; then
         echo "Applying ${lgwversion}-${platform}.patch ..."
-        git apply ../${lgwversion}-${platform}.patch
+        git apply ../${lgwversion}-${platform}.patch || fail "${lgwversion}-${platform}.patch does not apply"
     fi
 fi
