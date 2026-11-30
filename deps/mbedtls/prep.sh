@@ -29,20 +29,52 @@
 set -e
 cd $(dirname $0)
 
-if [[ ! -d git-repo ]]; then
-    git clone -b mbedtls-2.28.0 --single-branch --depth 1 https://github.com/ARMmbed/mbedtls.git git-repo
-fi
-
-if [[ -z "$platform" ]] || [[ -z "$variant" ]]; then
-    echo "Expecting env vars platform/variant to be set - comes naturally if called from a makefile"
-    echo "If calling manually try: variant=tests platform=nix $0"
+if [[ -z "$platform" ]] || [[ -z "$variant" ]] || [[ -z "$MBEDTLS_VERSION" ]]; then
+    echo "Expecting env vars platform/variant/MBEDTLS_VERSION to be set - comes naturally if called from a makefile"
+    echo "If calling manually try: variant=tests platform=nix MBEDTLS_VERSION=2.28.10 $0"
     exit 1
 fi
 
-if [[ ! -d platform-$platform ]]; then
-    git clone git-repo platform-$platform
+V=$MBEDTLS_VERSION
+URL=https://github.com/Mbed-TLS/mbedtls.git
+REPO=git-repo-$V
+PLT=platform-$platform-$V
+
+# Whether a clone's HEAD is exactly release V, tagged v<V> or mbedtls-<V>.
+# The whole tag must match: a substring test would let a clone of 2.28.10
+# pass for 2.28.1.
+at_release () {
+    git -C "$1" tag --points-at HEAD 2>/dev/null | grep -qx -e "v$V" -e "mbedtls-$V"
+}
+
+# 3.x builds its library with files from the framework submodule
+with_submodules () {
+    if [[ -f "$1/.gitmodules" ]]; then
+        git -C "$1" submodule update --init --depth 1
+    fi
+}
+
+if [[ -d $REPO ]] && ! at_release $REPO; then
+    echo "$REPO is not at mbedTLS $V - cloning it again"
+    rm -rf $REPO platform-*-$V
+fi
+if [[ ! -d $REPO ]]; then
+    # Some older releases only have the mbedtls-<V> tag
+    tag=v$V
+    if ! git ls-remote --exit-code --tags $URL refs/tags/$tag >/dev/null; then
+        tag=mbedtls-$V
+    fi
+    git -c advice.detachedHead=false clone -b $tag --single-branch --depth 1 $URL $REPO
+    with_submodules $REPO
 fi
 
-cd platform-$platform
+if [[ ! -d $PLT ]]; then
+    git -c advice.detachedHead=false clone $REPO $PLT
+    with_submodules $PLT
+fi
+
+cd $PLT
 git reset --hard
-make clean
+# Station only builds the library. Cleaning the whole tree would also run the
+# test makefile, which on 3.x lists generated test files with Python.
+make -C library clean

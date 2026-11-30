@@ -26,17 +26,52 @@
 
 TD=../..
 include ${TD}/setup.gmk
-PLT=platform-${platform}
+
+# The mbedTLS release to build against, as in its tag without the prefix:
+# 2.28.x, or 3.6.x and later. Override it on the command line or in the
+# environment, e.g. MBEDTLS_VERSION=3.6.8 make platform=linux variant=std
+MBEDTLS_VERSION ?= 2.28.10
+export MBEDTLS_VERSION
+
+# One source copy per version. Variants share this folder, so with a single
+# copy a build at one version would re-clone it under a variant still built
+# against another.
+PLT=platform-${platform}-${MBEDTLS_VERSION}
+
+MBEDINC = ${TD}/${BD}/include/mbedtls
+PSAINC  = ${TD}/${BD}/include/psa
+MBEDLIBFILES = $(patsubst -l%, ${TD}/${BD}/lib/lib%.a, ${MBEDLIBS})
+STAMP   = ${TD}/${BD}/mbedtls.version
+
+# A build folder records the version it was built against. When that changes,
+# remove what the old version left there before anything is built: its
+# headers, its libraries, and station's objects compiled against them. Left
+# in place, 2.28-only headers such as net.h would hide an include that no
+# longer exists, and objects built for one version would link against the
+# other's libraries. This runs while the makefile is read, before the
+# wildcards below look at installed files, and the top-level build runs deps
+# before station's own objects.
+ifeq (,$(filter clean super-clean,${MAKECMDGOALS}))
+_ := $(shell if [ "$$(cat ${STAMP} 2>/dev/null)" != "${MBEDTLS_VERSION}" ]; then \
+	rm -rf ${MBEDINC} ${PSAINC} ${MBEDLIBFILES} ${TD}/${BD}/lib/libs2core.a \
+	       ${TD}/${BD}/s2core/*.o ${TD}/${BD}/s2core/*.d ${TD}/${BD}/s2core/*.gc?? \
+	       ${TD}/${BD}/bin/station; \
+	mkdir -p ${TD}/${BD} && echo ${MBEDTLS_VERSION} > ${STAMP}; fi)
+endif
 
 HFILES = $(notdir $(wildcard ${PLT}/include/mbedtls/*.h))
-MBEDINC = ${TD}/${BD}/include/mbedtls
-ARTEFACTS = $(patsubst -l%, ${TD}/${BD}/lib/lib%.a, ${MBEDLIBS}) \
+# 3.x headers include PSA ones (mbedtls/config_psa.h needs psa/crypto_legacy.h),
+# and 2.28 ships include/psa as well
+PSAFILES = $(notdir $(wildcard ${PLT}/include/psa/*.h))
+ARTEFACTS = ${MBEDLIBFILES} \
 	${MBEDINC} \
-	$(patsubst %, ${TD}/${BD}/include/mbedtls/%, ${HFILES})
+	$(patsubst %, ${MBEDINC}/%, ${HFILES}) \
+	${PSAINC} \
+	$(patsubst %, ${PSAINC}/%, ${PSAFILES})
 
 all: $(if ${HFILES},${ARTEFACTS},${PLT})
 
-${MBEDINC}:
+${MBEDINC} ${PSAINC}:
 	@mkdir -p $@
 
 ${PLT}/library/%.a: ${PLT}/Makefile
@@ -51,15 +86,19 @@ ${MBEDINC}/%.h: ${PLT}/include/mbedtls/%.h
 	@echo "  CP    ${<F} -> $@"
 	@cp $< $@
 
+${PSAINC}/%.h: ${PLT}/include/psa/%.h
+	@echo "  CP    ${<F} -> $@"
+	@cp $< $@
+
 ${PLT}: prep.sh
 	platform=${platform} variant=${variant} ./prep.sh
 	$(MAKE) --no-print-directory all platform=${platform} variant=${variant}
 
 clean:
-	rm -rf ${ARTEFACTS}
+	rm -rf ${ARTEFACTS} ${STAMP}
 	if [ -d ${PLT} ]; then ${MAKE} -C ${PLT} clean; fi
 
 super-clean: clean
-	rm -rf git-repo platform-*
+	rm -rf git-repo git-repo-* platform-*
 
 .PHONY: prepare all clean super-clean
