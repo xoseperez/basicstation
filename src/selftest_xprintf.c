@@ -104,6 +104,14 @@ void selftest_xprintf () {
     xprintf(&B, "%*s"    ,10,"01234");           TSTR("     01234");
     xprintf(&B, "%.*s"   , 5,"0123456789");      TSTR("01234");
     xprintf(&B, "%-*.*s" ,10,5,"0123456789");    TSTR("01234     ");
+    // A NULL string prints as "(null)" on every C library, in each of the
+    // three ways %s takes its width and precision. newlib would dereference
+    // it, and glibc prints nothing at all once the precision is below 6.
+    const char* nullstr = NULL;
+    xprintf(&B, "%s"     ,nullstr);              TSTR("(null)");
+    xprintf(&B, "%*s"    ,7,nullstr);            TSTR(" (null)");
+    xprintf(&B, "%.*s"   ,3,nullstr);            TSTR("(nu");
+    xprintf(&B, "%-*.*s" ,8,3,nullstr);          TSTR("(nu     ");
 
     char bufsmall[10];
     ujbuf_t B2 = dbuf_ini(bufsmall);

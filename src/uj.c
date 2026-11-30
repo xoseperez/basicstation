@@ -1236,16 +1236,18 @@ int vxprintf(ujbuf_t* b, const char* fmt, va_list args) {
                     break;
                 }
                 case 's': {
+                    // newlib crashes on a NULL string where glibc prints "(null)"
                     if( stars == 3 ) {
                         const char* p = va_arg(args, const char*);
-                        n = snprintf(pb, bl, fmt2, width, frac, p);
+                        n = snprintf(pb, bl, fmt2, width, frac, p ? p : "(null)");
                     }
                     else if( stars ) {
                         const char* p = va_arg(args, const char*);
-                        n = snprintf(pb, bl, fmt2, stars==2 ? width : frac, p);
+                        n = snprintf(pb, bl, fmt2, stars==2 ? width : frac, p ? p : "(null)");
                     }
                     else {
-                        n = snprintf(pb, bl, fmt2, va_arg(args, const char*));
+                        const char* p = va_arg(args, const char*);
+                        n = snprintf(pb, bl, fmt2, p ? p : "(null)");
                     }
                     break;
                 }
