@@ -31,6 +31,7 @@
 #include "uj.h"
 #include "ral.h"
 #include "s2e.h"
+#include "dutycycle.h"
 #include "kwcrc.h"
 #include "timesync.h"
 
@@ -51,8 +52,6 @@ static void s2e_bcntimeout (tmr_t* tmr);
 
 static void setDC (s2ctx_t* s2ctx, ustime_t t) {
     for( u1_t u=0; u<MAX_TXUNITS; u++ ) {
-        for( u1_t i=0; i<DC_NUM_BANDS; i++ )
-            s2ctx->txunits[u].dc_eu868bands[i] = t;
         for( u1_t i=0; i<MAX_DNCHNLS; i++ )
             s2ctx->txunits[u].dc_perChnl[i] = t;
     }
@@ -206,13 +205,6 @@ void s2e_flushRxjobs (s2ctx_t* s2ctx) {
 // --------------------------------------------------------------------------------
 
 
-static const u2_t DC_EU868BAND_RATE[] = {
-    [DC_DECI ]=   10,
-    [DC_CENTI]=  100,
-    [DC_MILLI]= 1000,
-};
-
-
 static ustime_t _calcAirTime (rps_t rps, u1_t plen, u1_t nocrc, u2_t preamble) {
     if( preamble == 0 )
         preamble = 8;
@@ -358,26 +350,21 @@ static void check_dr (s2ctx_t* s2ctx, ujdec_t* ujd, u1_t* pdr) {
     *pdr = dr;
 }
 
-static int freq2band (u4_t freq) {
-    if( freq >= 869400000 && freq <= 869650000 )
-        return DC_DECI;
-    if( (freq >= 868000000 && freq <= 868600000) || (freq >= 869700000 && freq <= 870000000) )
-        return DC_CENTI;
-    return DC_MILLI;
+// Count a frame against its EU868 band's hourly budget. This happens whether
+// or not nodc is set, so that turning nodc off again does not start from an
+// empty hour.
+static void update_bandDC (s2ctx_t* s2ctx, txjob_t* txj) {
+    if( s2ctx->region != J_EU868 )
+        return;
+    int band = dc_band(txj->freq, txj->txpow);
+    dc_record(txj->txunit, band, txj->txtime, txj->airtime);
+    LOG(MOD_S2E|XDEBUG, "DC EU868 band %s: %~T used in the hour (txtime=%>.3T airtime=%~T)",
+        dc_bandName(band), dc_used(txj->txunit, band, txj->txtime + txj->airtime),
+        rt_ustime2utc(txj->txtime), (ustime_t)txj->airtime);
 }
 
 static void update_DC (s2ctx_t* s2ctx, txjob_t* txj) {
-    if( s2ctx->region == J_EU868 ) {
-        u1_t band = freq2band(txj->freq);
-        ustime_t* dcbands = s2ctx->txunits[txj->txunit].dc_eu868bands;
-        ustime_t t = dcbands[band];
-        // Update unless disabled or blocked
-        if( t != USTIME_MIN && t != USTIME_MAX ) {
-            dcbands[band] = t = txj->txtime + txj->airtime * DC_EU868BAND_RATE[band];
-            LOG(MOD_S2E|XDEBUG, "DC EU band %d blocked until %>.3T (txtime=%>.3T airtime=%~T)",
-                DC_EU868BAND_RATE[band], rt_ustime2utc(t), rt_ustime2utc(txj->txtime), (ustime_t)txj->airtime);
-        }
-    }
+    update_bandDC(s2ctx, txj);
     int dnchnl = txj->dnchnl;
     ustime_t* dclist = s2ctx->txunits[txj->txunit].dc_perChnl;
     ustime_t t = dclist[dnchnl];
@@ -477,34 +464,39 @@ static int altTxTime (s2ctx_t* s2ctx, txjob_t* txjob, ustime_t earliest) {
 
 
 static int s2e_canTxEU868 (s2ctx_t* s2ctx, txjob_t* txjob, int* ccaDisabled) {
-    ustime_t txtime = txjob->txtime;
-    ustime_t band_exp = s2ctx->txunits[txjob->txunit].dc_eu868bands[freq2band(txjob->freq)];
-    if( txtime >= band_exp ) {
-        
-        return 1;   // clear channel analysis not required
+    int band = dc_band(txjob->freq, txjob->txpow);
+    if( band == DC_NOBAND ) {
+        // Outside every band, or above the band's power: no rule allows it,
+        // so nodc doesn't either
+        LOG(MOD_S2E|VERBOSE, "%J %F - no EU868 band for this frequency at %.1f dBm",
+            txjob, txjob->freq, (double)txjob->txpow/TXPOW_SCALE);
+        return 0;
     }
-    // No DC in band
-    LOG(MOD_S2E|VERBOSE, "%J %F - no DC in band: txtime=%>.3T free=%>.3T",
-        txjob, txjob->freq, rt_ustime2utc(txtime), rt_ustime2utc(band_exp));
+    if( s2e_dcDisabled || dc_canTx(txjob->txunit, band, txjob->txtime, txjob->airtime) )
+        return 1;   // clear channel analysis not required
+    ustime_t budget = dc_budget(band);
+    if( txjob->airtime > budget ) {
+        LOG(MOD_S2E|VERBOSE, "%J %F - band %s duty cycle: needs %~T, more than the %~T allowed in the hour",
+            txjob, txjob->freq, dc_bandName(band), (ustime_t)txjob->airtime, budget);
+    } else {
+        LOG(MOD_S2E|VERBOSE, "%J %F - band %s duty cycle: %~T used, %~T allowed in the hour, frees in %~T",
+            txjob, txjob->freq, dc_bandName(band),
+            dc_used(txjob->txunit, band, txjob->txtime + txjob->airtime), budget,
+            dc_freesIn(txjob->txunit, band, txjob->txtime, txjob->airtime));
+    }
     return 0;
 }
 
 
 static int s2e_canTxPerChnlDC (s2ctx_t* s2ctx, txjob_t* txjob, int* ccaDisabled) {
+    if( s2e_dcDisabled )
+        return 2;  // can send if channel clear
     ustime_t txtime = txjob->txtime;
     ustime_t chfree = s2ctx->txunits[txjob->txunit].dc_perChnl[txjob->dnchnl];
     if( txtime >= chfree )
         return 2;  // can send if channel clear
     LOG(MOD_S2E|VERBOSE, "%J %F - no DC in channel: txtime=%>.3T until=%>.3T",
         txjob, txjob->freq, rt_ustime2utc(txtime), rt_ustime2utc(chfree));
-    return 0;
-
-    ustime_t band_exp = s2ctx->txunits[txjob->txunit].dc_eu868bands[freq2band(txjob->freq)];
-    if( txtime >= band_exp )
-        return 1;   // clear channel analysis not required
-    // No DC in band
-    LOG(MOD_S2E|VERBOSE, "%J %F - no DC in band: txtime=%>.3T free=%>.3T",
-        txjob, txjob->freq, rt_ustime2utc(txtime), rt_ustime2utc(band_exp));
     return 0;
 }
 
@@ -514,8 +506,8 @@ static int s2e_canTxPerChnlDC (s2ctx_t* s2ctx, txjob_t* txjob, int* ccaDisabled)
 // Independent on antenna choice:
 //  - if too late, try alternative TX times, if out of alternatives drop it
 // Per antenna, start with preferred antenna and then try alternative antennas:
-//  - definitely no duty cycle, thus the frame can't be sent for sure. If it could be sent under CCA enter it
 //  - collision with ongoing TX on current antenna (never stop a running TX)
+//  - definitely no duty cycle, thus the frame can't be sent for sure. If it could be sent under CCA enter it
 // If not excluded enter based on txtime. If txtime is head of txunit queue reset processing timer
 // to kick start s2e_nextTxAction
 //
@@ -561,9 +553,6 @@ int s2e_addTxjob (s2ctx_t* s2ctx, txjob_t* txjob, int relocate, ustime_t now) {
         }
     }
   start: {
-        int ccaDisabled = 0;
-        if( !s2e_dcDisabled && !(*s2ctx->canTx)(s2ctx, txjob, &ccaDisabled) )
-            goto check_alt;
         ustime_t txtime = txjob->txtime;
         txidx_t* pidx = &s2ctx->txunits[txunit].head;
         txidx_t  idx  = pidx[0];
@@ -573,6 +562,13 @@ int s2e_addTxjob (s2ctx_t* s2ctx, txjob_t* txjob, int relocate, ustime_t now) {
             LOG(MOD_S2E|DEBUG, "%J - frame colliding with ongoing TX on ant#%d", txjob, txunit);
             goto check_alt;
         }
+        // Duty cycle comes after the collision test. A frame it judges then
+        // starts after the frame on air has ended, so the hour it looks at
+        // ends after every frame recorded on this TX unit. The EU868 band
+        // window only bounds its error for such an hour.
+        int ccaDisabled = 0;
+        if( !(*s2ctx->canTx)(s2ctx, txjob, &ccaDisabled) )
+            goto check_alt;
         // Insert into Q by ascending txtime
         do {
             if( idx == TXIDX_END  ||  txtime < curr->txtime ) {
@@ -640,6 +636,10 @@ ustime_t s2e_nextTxAction (s2ctx_t* s2ctx, u1_t txunit) {
                 LOG(MOD_S2E|ERROR, "%J - radio is not emitting frame - abandoning TX, trying alternative", curr);
                 ral_txabort(txunit);
                 curr->txflags &= ~TXFLAG_TXING;
+                // The radio may have emitted part of the frame before it was
+                // aborted, and doesn't say how much. Count all of it: that can
+                // only refuse more later, never let the band go over.
+                update_bandDC(s2ctx, curr);
                 goto check_alt;
             }
             // Looks like it's on air
@@ -691,7 +691,7 @@ ustime_t s2e_nextTxAction (s2ctx_t* s2ctx, u1_t txunit) {
     // Txtime close enough to make a decision
     // Check channel access
     int ccaDisabled = s2e_ccaDisabled;
-    if( !s2e_dcDisabled && !(*s2ctx->canTx)(s2ctx, curr, &ccaDisabled) )
+    if( !(*s2ctx->canTx)(s2ctx, curr, &ccaDisabled) )
         goto check_alt;
 
     // Check collision with subsequent frames and weigh priorities

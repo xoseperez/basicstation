@@ -71,7 +71,7 @@ class TestLgwSimServer(su.LgwSimServer):
                     freq = 869.525
                     port = 1
                 elif self.fcnt < 10:
-                    # Send on a .1% band - only 1st reply, other blocked by DC
+                    # Send in band L (865-868 MHz, 1 %) - these short replies all fit its hourly budget
                     freq = 867.100
                     port = 2
                 else:
@@ -127,9 +127,8 @@ class TestMuxs(tu.Muxs):
             'rctx'   : msg['upinfo']['rctx'],
             'pdu'    : '0A0B0C0D0E0F',
         }
-        # 6..9 not TXed due to DC limits
-        if fcnt <= 5 or fcnt >= 10:
-            self.exp_seqno.append(dnframe['seqno'])
+        # Every reply goes out: none of them spends its band's hourly budget
+        self.exp_seqno.append(dnframe['seqno'])
         await ws.send(json.dumps(dnframe))
 
 tls_mode  = (sys.argv[1:2] == ['tls'])

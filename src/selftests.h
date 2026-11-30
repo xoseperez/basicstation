@@ -49,6 +49,7 @@ extern void selftest_ujdec ();
 extern void selftest_ujenc ();
 extern void selftest_xprintf ();
 extern void selftest_fs ();
+extern void selftest_dutycycle ();
 
 void selftest_fail (const char* expr, const char* file, int line);
 void selftests ();

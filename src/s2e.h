@@ -85,14 +85,12 @@ enum { PRIO_BEACON             = 128 };
 
 
 
-enum { DC_DECI, DC_CENTI, DC_MILLI, DC_NUM_BANDS };
 enum { MAX_DNCHNLS = 48 };
 enum { MAX_UPCHNLS = MAX_130X * 10 };  // 10 channels per chip
 enum { DR_CNT = 16 };
 enum { DR_ILLEGAL = 16 };
 
 typedef struct s2txunit {
-    ustime_t dc_eu868bands[DC_NUM_BANDS];
     ustime_t dc_perChnl[MAX_DNCHNLS+1];
     txidx_t  head;
     tmr_t    timer;
