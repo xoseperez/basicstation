@@ -165,7 +165,7 @@ void txq_freeData (txq_t* txq, txjob_t* j) {
     }
     txoff_t freeEnd = freeOff + freeLen;
     if( freeEnd < txq->txdataInUse )
-        memcpy(&txq->txdata[freeOff], &txq->txdata[freeEnd], txq->txdataInUse - freeEnd);
+        memmove(&txq->txdata[freeOff], &txq->txdata[freeEnd], txq->txdataInUse - freeEnd);
     txq->txdataInUse -= freeLen;
     j->off = TXOFF_NIL;
     j->len = 0;

@@ -213,3 +213,35 @@ jobs:
         env:
           timeout: 300
         run: TEST_VARIANT=testsim bash test.sh
+
+  # The self-tests and the whitelist test on a build with AddressSanitizer,
+  # which stops station on an out-of-bounds access or an overlapping memcpy.
+  # Without it both corrupt memory silently, and the tests may still pass.
+  asan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends build-essential lcov psmisc python3-venv
+      - name: Python packages
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -r pysys/requirements.txt
+      # CFLAGS.testsim is otherwise unset; the link line takes CFLAGS too, so
+      # the sanitizer runtime is linked in.
+      - name: Build
+        run: make platform=linux variant=testsim CFLAGS.testsim='-fsanitize=address -fno-omit-frame-pointer'
+      # About 75s here too, close to the tests' 120s default
+      - name: Self-tests
+        working-directory: regr-tests/test1-selftests
+        env:
+          timeout: 300
+        run: TEST_VARIANT=testsim bash test.sh
+      - name: Whitelist test
+        working-directory: regr-tests/test1a-whitelist
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          TEST_VARIANT=testsim bash test.sh
