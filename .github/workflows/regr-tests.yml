@@ -30,6 +30,26 @@ jobs:
       - uses: actions/checkout@v7
       - run: regr-tests/pki-data/check-expiry.sh 365
 
+  # Station built without GPS support (CFG_nogps) must keep linking and
+  # passing its self-tests. CFG.linux.testsim is a free slot that adds to
+  # the variant's flags, so no extra variant is needed. The beacon tests are
+  # left out: they expect a position, which this build never reports.
+  nogps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # lcov: the self-test script collects coverage and stops on errors
+      - name: Install packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends build-essential lcov
+      - name: Build without GPS
+        run: make platform=linux variant=testsim CFG.linux.testsim=nogps
+      - name: Self-tests
+        working-directory: regr-tests/test1-selftests
+        run: TEST_VARIANT=testsim bash test.sh
+
   regr:
     needs: [matrix, pki]
     runs-on: ubuntu-24.04

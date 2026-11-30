@@ -35,6 +35,14 @@ int sys_enableGPS (str_t _device) {
     return 0;
 }
 
+// Beaconing asks for the position every 10 seconds. Without a GPS there is
+// none: report that, as a GPS without a fix would, and beacons are suspended
+// for lack of a position. Silent, because a log line here would repeat
+// forever.
+int sys_getLatLon (double* lat, double* lon) {
+    return 0;
+}
+
 #else // ! defined(CFG_nogps)
 
 #include <unistd.h>
