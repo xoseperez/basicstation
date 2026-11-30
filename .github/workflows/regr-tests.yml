@@ -192,3 +192,24 @@ jobs:
           BASICSTATION_REPO: ${{ github.workspace }}
           BASICSTATION_COMMIT: ${{ github.sha }}
         run: tests/station/run.sh
+
+  # Station on musl libc, as on Alpine, where gcc 14 and later reject the
+  # implicit declarations glibc's headers let through. ARCH is the compiler's
+  # own triplet, which selects the musl settings in setup.gmk.
+  musl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: alpine:3.24
+    steps:
+      # git first, so checkout makes a repository the build can describe
+      - run: apk add --no-cache build-base linux-headers git bash lcov gzip
+      - uses: actions/checkout@v7
+      - name: Build
+        run: make platform=linux variant=testsim ARCH="$(gcc -dumpmachine)"
+      # The self-tests take about 75s on an idle machine, close to the tests'
+      # 120s default, and longer on a busy one.
+      - name: Self-tests
+        working-directory: regr-tests/test1-selftests
+        env:
+          timeout: 300
+        run: TEST_VARIANT=testsim bash test.sh

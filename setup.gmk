@@ -96,6 +96,10 @@ BD=build-${platform}-${variant}
 # -- Architecture specific
 CFG.arm-linux-gnueabihf = linux
 # CFG.x86_64-linux-gnu    = linux
+# musl has no argp; station carries its own (src/argp.c), enabled by CFG_argp
+ifneq (,$(findstring musl,${ARCH}))
+CFG.${ARCH} += argp
+endif
 
 # -- Variant specific
 #  testsim runs libloragw inside master process

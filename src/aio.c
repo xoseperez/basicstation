@@ -30,6 +30,7 @@
 #include <time.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/select.h>   // select() and fd_set: glibc pulls this in through other headers, musl does not
 #include "rt.h"
 
 
