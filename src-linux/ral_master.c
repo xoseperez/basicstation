@@ -52,6 +52,11 @@
 #define WAIT_SLAVE_PID_INTV rt_millis(500)
 #define RETRY_KILL_INTV     rt_millis(100)
 #define RETRY_PIPE_IO       500
+// Synchronous replies (TX status, and TX results where CCA applies) can take
+// a radio round trip on the slave side. Over a TCP link that is several ms,
+// so wait up to 200 x RETRY_PIPE_IO = 100ms. A fast slave still answers on
+// the first read.
+#define RETRY_SYNC_REPLY    200
 #define PPM                 1000000
 
 typedef struct slave {
@@ -100,7 +105,7 @@ static int read_slave_pipe (slave_t* slave, u1_t* buf, int bufsize, int expcmd, 
             if( errno == EAGAIN ) {
                 if( expcmd == -1 )
                     return expok; // not waiting for a synchronous answer
-                if( ++retries < 5 ) {
+                if( ++retries < RETRY_SYNC_REPLY ) {
                     rt_usleep(RETRY_PIPE_IO);
                     continue;
                 }
