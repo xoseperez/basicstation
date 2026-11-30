@@ -665,9 +665,10 @@ static void addHex2 (ujbuf_t* b, int v) {
 }
 
 // Add string - n<=0 add string until \0
-//            - n>0  at most n chars
+//            - n>0  at most n chars, and s[n] is never read: callers may pass
+//                   characters with no \0 after them, such as a single char
 void xputs (ujbuf_t* b, const char* s, int n) {
-    while( *s && n != 0 ) {
+    while( n != 0 && *s ) {
         if( b->pos >= b->bufsize )
             break;
         b->buf[b->pos++] = *s++;
