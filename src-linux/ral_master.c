@@ -416,6 +416,9 @@ static void restart_slave (tmr_t* tmr) {
     close(up[1]);
     close(dn[0]);
     slave->pid = pid;
+    // The new slave starts a new xtime session. Timesync must not compare it
+    // with the old one, whatever session number the slave happens to pick.
+    ts_restartTxunit(slaveIdx);
     send_config(slave);
     pipe_read(slave->up);
     rt_yieldTo(&slave->tmr, recheck_slave);

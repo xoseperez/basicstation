@@ -49,6 +49,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr);
 void     ts_setTimesyncLns (ustime_t xtime, sL_t gpstime);
 void     ts_processTimesyncLns (ustime_t txtime, ustime_t rxtime, sL_t servertime);
 void     ts_iniTimesync ();
+void     ts_restartTxunit (u1_t txunit);
 
 // ------------------------------
 // Used by RAL impl only

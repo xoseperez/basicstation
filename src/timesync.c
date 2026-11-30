@@ -171,7 +171,55 @@ ustime_t ts_normalizeTimespanMCU (ustime_t timespan) {
     return (ustime_t)round( timespan / (1.0 + sum_mcu_drifts / (PPM*iPPM_SCALE) / N_DRIFTS) );
 }
 
+// A radio that restarts gets a new xtime session, and timesync for it must
+// start from scratch. Comparing the new session's timestamps with the old
+// one's gives bogus drifts, and the old reference is never replaced: every
+// new sample looks out of range and is dropped before it can become one, so
+// every xtime of the new session is then rejected as obsolete and downlinks
+// on that radio stop until the next router_config.
+// This resets what ts_iniTimesync sets up for that radio, to the same values.
+// Radio 0 also holds the PPS sync and, through the timesync with the LNS, the
+// mapping to GPS time. Both restart as at station start.
+// The sync quality window pools samples from every radio, and one radio's
+// restart doesn't make them wrong, so it stays.
+void ts_restartTxunit (u1_t txunit) {
+    if( txunit >= MAX_TXUNITS || timesyncs[txunit].ustime == 0 )
+        return;  // never synced - still in its initial state
+    LOG(MOD_SYN|INFO, "SX130X#%d radio restarted: timesync starts afresh", txunit);
+    memset(&txunit_stats[txunit], 0, sizeof(txunit_stats[txunit]));
+    // A zero threshold would count every drift as excessive
+    txunit_stats[txunit].drift_thres = MAX_MCU_DRIFT_THRES;
+    memset(&timesyncs[txunit], 0, sizeof(timesyncs[txunit]));
+    if( txunit != 0 )
+        return;
+    int hadPps = ppsOffset >= 0 || gpsOffset != 0 || ppsSync.pps_xtime != 0;
+    sum_mcu_drifts = 0;
+    ppsOffset = -1;
+    gpsOffset = 0;
+    memset(&ppsSync, 0, sizeof(ppsSync));
+    no_pps_thres = NO_PPS_ALARM_INI;
+    pps_drifts_widx = 0;
+    syncWobble = -1;
+    // The first PPS pulse of the new session starts a new volley of timesync
+    // messages to the LNS, which is how GPS time comes back.
+    syncLnsCnt = 0;
+    lastReport = 0;
+    rt_clrTimer(&syncLnsTmr);
+    if( hadPps )
+        LOG(MOD_SYN|WARNING, "PPS/GPS sync reset after radio restart");
+}
+
 ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
+    timesync_t* last = &timesyncs[txunit];
+    // A master restarting a radio slave reports it itself. This catches a
+    // radio layer that changes session without telling timesync. It comes
+    // before the quality check, so a poor first sample of the new session
+    // can't leave the old one in place.
+    if( last->ustime != 0 && ral_xtime2sess(curr->xtime) != ral_xtime2sess(last->xtime) ) {
+        LOG(MOD_SYN|INFO, "SX130X#%d xtime session changed %d -> %d",
+            txunit, ral_xtime2sess(last->xtime), ral_xtime2sess(curr->xtime));
+        ts_restartTxunit(txunit);
+    }
     syncQual[syncQual_widx] = quality;
     syncQual_widx = (syncQual_widx + 1) % N_SYNC_QUAL;
     if( syncQual_widx == 0 ) {
@@ -188,7 +236,6 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
         return TIMESYNC_RADIO_INTV;
     }
 
-    timesync_t* last = &timesyncs[txunit];
     if( last->ustime == 0 ) {
         // Very first call - just setup last
         *last = *curr;
