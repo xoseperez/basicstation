@@ -712,6 +712,8 @@ static void ws_handshaking (aio_t* aio) {
 	    u4_t flags = mbedtls_ssl_get_verify_result(conn->tlsctx);
 	    mbedtls_x509_crt_verify_info(errmsg, sizeof(errmsg), "", flags);
 	    LOG(MOD_AIO|INFO, "TLS server certificate verification failed: %.*s", sizeof(errmsg), errmsg)
+	} else {
+	    log_mbedError(MOD_AIO|ERROR, err, "[%d] TLS handshake failed", conn->netctx.fd);
 	}
 
         ws_shutdown(conn);
