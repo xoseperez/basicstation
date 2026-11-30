@@ -18,7 +18,8 @@ jobs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
       - id: m
-        run: echo 'matrix={"variant":["testsim","testms"]}' >> "$GITHUB_OUTPUT"
+        # mbedtls: an empty value builds the default version (deps/mbedtls/makefile)
+        run: echo 'matrix={"variant":["testsim","testms"],"mbedtls":["","3.6.8"]}' >> "$GITHUB_OUTPUT"
 
   # Fails a year before any test certificate expires, naming each one, so the
   # TLS and CUPS tests never start failing on an expired PKI.
@@ -56,6 +57,30 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -r pysys/requirements.txt
           python3 --version
+      # The cell's mbedTLS version, for this and every later step. The 3.6
+      # tag carries its generated sources, so building it needs no Python.
+      - name: mbedTLS version
+        env:
+          MBEDTLS: ${{ matrix.mbedtls }}
+        run: |
+          if [ -n "$MBEDTLS" ]; then echo "MBEDTLS_VERSION=$MBEDTLS" >> "$GITHUB_ENV"; fi
+      - name: Build
+        run: make platform=linux variant=${{ matrix.variant }}
+      # No Linux build links the CFG_sysrandom code: it needs a sys_random that
+      # only other platforms provide. Compile tls.c and cups.c with it anyway,
+      # without linking, so the key parser's tls_random branch builds against
+      # this cell's mbedTLS. -Werror turns a mismatched RNG type into a
+      # failure. The objects go to a scratch folder, so the tests still link
+      # the build's own.
+      - name: Compile the CFG_sysrandom code
+        working-directory: build-linux-${{ matrix.variant }}/s2core
+        run: |
+          for c in tls cups; do
+            cmd=$(make -s -n -B $c.o | grep -m1 -- ' -c ')
+            cmd=${cmd/ -c / -DCFG_sysrandom -Werror -c }
+            eval "${cmd/-o $c.o/-o $RUNNER_TEMP/$c-sysrandom.o}"
+            echo "$c.o with CFG_sysrandom: ok"
+          done
       - name: Run the regression tests
         run: |
           . "$RUNNER_TEMP/venv/bin/activate"

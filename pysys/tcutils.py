@@ -218,6 +218,13 @@ class ServerABC:
     async def handle_ws(self, ws):
         pass
 
+    def log_tls(self, what:str, transport) -> None:
+        # Which TLS version and cipher station negotiated, so a log shows
+        # whether a build talks TLS 1.3 or 1.2
+        sslobj = transport.get_extra_info('ssl_object') if transport else None
+        if sslobj is not None:
+            logger.info('  %s: negotiated %s (%s)', what, sslobj.version(), sslobj.cipher()[0])
+
 
 class Infos(ServerABC):
     def __init__(self, muxsuri='ws://localhost:6039/router', tlsidentity:Optional[str]=None, tls_no_ca=False, homedir='.'):
@@ -233,6 +240,7 @@ class Infos(ServerABC):
     async def handle_ws(self, ws):
         path = ws.request.path
         logger.debug('. INFOS connect: %s from %r' % (path, ws.remote_address))
+        self.log_tls('INFOS', ws.transport)
         try:
             while True:
                 msg = json.loads(await ws.recv())
@@ -274,6 +282,7 @@ class Muxs(ServerABC):
     async def handle_ws(self, ws):
         path = ws.request.path
         logger.debug('. MUXS connect: %s' % (path,))
+        self.log_tls('MUXS', ws.transport)
         if path != '/router':
             # 1008 is policy violation. websockets refuses to send codes in the
             # reserved range, such as the 1020 used before.
@@ -487,6 +496,7 @@ class Cups(ServerABC):
     async def handle_update_info(self, request) -> web.Response:
         req = await request.json()
         logger.debug('> CUPS Request: %r' % req)
+        self.log_tls('CUPS', request.transport)
 
         routerid  = self.normalizeId(req['router'])
         cfg = self.readRouterConfig(routerid)
