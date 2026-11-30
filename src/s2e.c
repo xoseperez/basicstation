@@ -1218,8 +1218,8 @@ static int handle_router_config (s2ctx_t* s2ctx, ujdec_t* D) {
         LOG(MOD_S2E|INFO, "  %s list: %d entries", rt_joineui, jlistlen);
         LOG(MOD_S2E|INFO, "  NetID filter: %08X-%08X-%08X-%08X",
             s2e_netidFilter[3], s2e_netidFilter[2], s2e_netidFilter[1], s2e_netidFilter[0]);
-        LOG(MOD_S2E|INFO, "  Dev/test settings: nocca=%d nodc=%d nodwell=%d",
-            (s2e_ccaDisabled!=0), (s2e_dcDisabled!=0), (s2e_dwellDisabled!=0));
+        LOG(MOD_S2E|INFO, "  Dev/test settings: nocca=%d nodc=%d nodwell=%d device_mode=%d",
+            (s2e_ccaDisabled!=0), (s2e_dcDisabled!=0), (s2e_dwellDisabled!=0), (sys_deviceMode!=0));
     }
     if( (bcn.ctrl&0xF0) != 0 ) {
         // At least one beacon frequency was specified
