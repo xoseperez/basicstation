@@ -797,19 +797,37 @@ static int parseStationConf () {
                     break;
                 }
                 case J_whitelist_netids: {
+                    // Every slot is read, so the decoder stays in step, but only
+                    // WHITELIST_SIZE values fit: the rest are dropped and counted.
+                    int entries = 0;
                     uj_enterArray(&D);
                     while( uj_nextSlot(&D) >= 0 ) {
-                        static_netids[static_netids_count++] = ((int) strtol(uj_str(&D), NULL, 0)) & 0x00FFFFFF;
+                        str_t value = uj_str(&D);
+                        entries++;
+                        if( static_netids_count < WHITELIST_SIZE )
+                            static_netids[static_netids_count++] = ((int) strtol(value, NULL, 0)) & 0x00FFFFFF;
                     }
                     uj_exitArray(&D);
+                    if( entries > static_netids_count )
+                        LOG(MOD_SYS|WARNING, "whitelist_netids: %d entries, kept %d, ignored %d",
+                            entries, static_netids_count, entries - static_netids_count);
                     break;
                 }
                 case J_whitelist_ouis: {
+                    // Every slot is read, so the decoder stays in step, but only
+                    // WHITELIST_SIZE values fit: the rest are dropped and counted.
+                    int entries = 0;
                     uj_enterArray(&D);
                     while( uj_nextSlot(&D) >= 0 ) {
-                        static_ouis[static_ouis_count++] = ((int) strtol(uj_str(&D), NULL, 0)) & 0x00FFFFFF;
+                        str_t value = uj_str(&D);
+                        entries++;
+                        if( static_ouis_count < WHITELIST_SIZE )
+                            static_ouis[static_ouis_count++] = ((int) strtol(value, NULL, 0)) & 0x00FFFFFF;
                     }
                     uj_exitArray(&D);
+                    if( entries > static_ouis_count )
+                        LOG(MOD_SYS|WARNING, "whitelist_ouis: %d entries, kept %d, ignored %d",
+                            entries, static_ouis_count, entries - static_ouis_count);
                     break;
                 }
                 default: {

@@ -90,6 +90,10 @@ u1_t static_ouis_count = 0;
 
 static u4_t get_netid(u4_t devaddr) {
 
+    // __builtin_clz(0) is undefined, and ~devaddr is 0 for 0xFFFFFFFF, which
+    // is not a valid DevAddr type anyway.
+    if (devaddr == 0xFFFFFFFF) return 0;
+
     uint8_t nwkid_bits_array[] = { 6, 6, 9, 11, 12, 13, 15, 17 };
     uint8_t type_id = __builtin_clz(~devaddr);
     if (type_id > 7) return 0;

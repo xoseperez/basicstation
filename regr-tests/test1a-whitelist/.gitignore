@@ -1,0 +1,8 @@
+tc.uri
+tc-bak.*
+selftests.log
+station.log
+station.pid
+station.flash
+spidev*
+*.info
