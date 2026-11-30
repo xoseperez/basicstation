@@ -1,0 +1,8 @@
+# Ignore all dotfiles except .gitignore
+.*
+!.gitignore
+!.github
+
+# Agent-specific files
+AGENTS.md
+CLAUDE.md
