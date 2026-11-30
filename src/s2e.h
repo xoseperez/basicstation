@@ -67,6 +67,7 @@ enum {
     TXFLAG_PING      = 0x08,
     TXFLAG_CLSC      = 0x10,
     TXFLAG_BCN       = 0x20,  
+    TXFLAG_RX2       = 0x40,  // class A job moved to its RX2 window
 };
 
 

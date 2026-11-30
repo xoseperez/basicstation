@@ -465,6 +465,7 @@ static int altTxTime (s2ctx_t* s2ctx, txjob_t* txjob, ustime_t earliest) {
     txjob->txtime  += rt_seconds(1);
     txjob->xtime   += rt_seconds(1);
     txjob->rx2freq  = 0;  // invalidate RX2
+    txjob->txflags |= TXFLAG_RX2;
     updateAirtimeTxpow(s2ctx, txjob);
     if( txjob->txtime < earliest ) {
         LOG(MOD_S2E|VERBOSE, "%J - too late for RX2 by %~T", txjob, earliest - txjob->txtime);
